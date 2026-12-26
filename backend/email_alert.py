@@ -1,14 +1,18 @@
+import os
 import smtplib
 from email.message import EmailMessage
+from dotenv import load_dotenv
+
+load_dotenv()
 
 def send_alert_email(user_name, to_email, message_text):
     # Gmail SMTP 서버 정보
     smtp_server = "smtp.gmail.com"
     smtp_port = 587
 
-    # 보내는 사람 이메일 정보
-    from_email = "zenshim70@gmail.com"
-    from_password = "alhd wljg kfmo ekmt"  # 앱 비밀번호 사용
+    # 보내는 사람 이메일 정보 (.env에서 읽는다. 앱 비밀번호를 코드에 적지 않는다)
+    from_email = os.environ["ALERT_EMAIL"]
+    from_password = os.environ["ALERT_EMAIL_APP_PASSWORD"]
 
     # 이메일 메시지 작성
     msg = EmailMessage()
@@ -30,4 +34,5 @@ def send_alert_email(user_name, to_email, message_text):
 
 
 if __name__ == '__main__':
-    send_alert_email('김이름','zenshim71@gmail.com', 'This is a test message body.')
+    # 자기 자신에게 시험 메일을 보낸다
+    send_alert_email('김이름', os.environ["ALERT_EMAIL"], 'This is a test message body.')

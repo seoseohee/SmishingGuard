@@ -1,14 +1,14 @@
 # backend.py
 
+import csv
 import os
 import re
 import subprocess
 import pathlib
 import requests
-import smtplib
-from email.message import EmailMessage
 from dotenv import load_dotenv
 from Embedding import watsonx_embedding, vectorstore
+from email_alert import send_alert_email  # 9. 스미싱인 경우 보호자에게 알림 보내는 함수
 
 # 1. 환경 변수 로드
 load_dotenv()
@@ -16,16 +16,33 @@ WATSONX_API = os.environ['API_KEY']
 PROJECT_ID = os.environ['PROJECT_ID']
 IBM_URL = os.environ['IBM_CLOUD_URL']
 
-# 2. 사전 정의된 스미싱 메시지/URL 목록 불러오기
-with open("./smishing_URL.csv", "r", encoding="utf-8") as f:
-    known_urls = set(line.strip() for line in f if line.strip())
-with open("./labeled_smishing_messages.csv", "r", encoding="utf-8") as f:
-    known_messages = set(line.strip() for line in f if line.strip())
+# 2. 사용자 입력 메시지에서 URL 추출하는 함수
+# 한글이 URL 바로 뒤에 붙어도 끊기도록 영문, 숫자, 기호만 URL로 본다
+URL_PATTERN = re.compile(
+    r"(?:https?://)?(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})"  # 도메인 또는 IP 주소
+    r"(?::\d+)?(?:[/?][a-z0-9._~:/?#@!$&*+,;=%-]*)?",                      # 포트, 경로
+    re.IGNORECASE | re.ASCII,
+)
 
-# 3. 사용자 입력 메시지에서 URL 추출하는 함수
 def extract_urls(text: str):
-    url_pattern = r"""(?i)\b(https?://|www\\.)?[a-z0-9.-]+\\.[a-z]{2,}(/[\\w./?%&=:#@!~+-]*)?"""
-    return re.findall(url_pattern, text)
+    return URL_PATTERN.findall(text.replace("[.]", "."))
+
+# 목록과 문자의 표기가 달라도 같은 주소로 보도록 맞춘다 (http://, www., 끝의 / 등)
+# 단축 URL은 대소문자를 구분하므로 도메인만 소문자로 바꾼다
+def normalize_url(url: str) -> str:
+    url = re.sub(r"^https?://", "", url.strip(), flags=re.IGNORECASE)
+    host, slash, path = url.partition("/")
+    host = re.sub(r"^www\.", "", host.lower())
+    return (host + slash + path).rstrip("/.,!?;:")
+
+def normalize_message(text: str) -> str:
+    return " ".join(text.split())
+
+# 3. 사전 정의된 스미싱 메시지/URL 목록 불러오기
+with open("./smishing_URL.csv", "r", encoding="utf-8") as f:
+    known_urls = {normalize_url(row["phishing_url"]) for row in csv.DictReader(f) if row["phishing_url"]}
+with open("./labeled_smishing_messages.csv", "r", encoding="utf-8") as f:
+    known_messages = {normalize_message(row["message"]) for row in csv.DictReader(f)}
 
 # 4. Vector DB 존재 여부 확인하는 함수
 VECTOR_DB_DIR = "./chroma_store"
@@ -128,49 +145,6 @@ def call_guide_endpoint(user_input: str) -> str:
     except Exception as e:
         raise Exception(f"❌ Watsonx 응답 파싱 실패: {e}\n📭 응답 원문: {response.text}")
 
-    # (1) IBM Cloud IAM 인증 토큰 발급
-    token_response = requests.post(
-        "https://iam.cloud.ibm.com/identity/token",
-        data={
-            "apikey": WATSONX_API,
-            "grant_type": "urn:ibm:params:oauth:grant-type:apikey"
-        }
-    )
-    mltoken = token_response.json().get("access_token")
-    if not mltoken:
-        raise Exception("❌ IBM Cloud 토큰 발급 실패")
-
-    # (2) 요청 헤더
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {mltoken}",
-        "Accept": "text/event-stream"
-    }
-
-    # (3) Watsonx Prompt Lab 호출용 페이로드
-    payload = {
-        "parameters": {
-            "prompt_variables": {
-                "user_input": user_input,
-            }
-        }
-    }
-
-    # (4) Watsonx API 요청
-    response = requests.post(
-        'https://us-south.ml.cloud.ibm.com/ml/v1/deployments/5b511a56-28e6-489a-a5d3-bc56511c3a4c/text/generation?version=2021-05-01',
-        headers=headers,
-        json=payload,
-        stream=False
-    )
-
-    # (5) 응답 체크
-    try:
-        response_json = response.json()
-        return response_json["results"][0]["generated_text"].strip()
-    except Exception as e:
-        raise Exception(f"❌ Watsonx 응답 파싱 실패: {e}\n📭 응답 원문: {response.text}")
-
 # 6. 응답 파싱 함수 (classify_message 함수 응답을 1,2,3으로 구조화)
 def parse_ai_response(response_text: str) -> dict:
     try:
@@ -207,16 +181,16 @@ def classify_message(user_input: str) -> dict:
 
     # (1) 1차 사전 필터링
     urls_in_message = extract_urls(cleaned_input)
-    if cleaned_input in known_messages:
+    if normalize_message(cleaned_input) in known_messages:
         return {
             "label": "스미싱",
-            "confidence": 1.0,
+            "confidence": "100%",
             "reason": "사전 등록된 스미싱 메시지와 일치합니다."
         }
-    if any(url in known_urls for url in urls_in_message):
+    if any(normalize_url(url) in known_urls for url in urls_in_message):
         return {
             "label": "스미싱",
-            "confidence": 1.0,
+            "confidence": "100%",
             "reason": "사전 등록된 스미싱 URL이 포함되어 있습니다."
         }
 
@@ -235,7 +209,7 @@ def classify_message(user_input: str) -> dict:
     except Exception as e:
         return {
             "label": "판단 실패",
-            "confidence": 0.0,
+            "confidence": "0%",
             "reason": f"Vector DB 검색 중 오류 발생: {e}"
         }
 
@@ -250,7 +224,7 @@ def classify_message(user_input: str) -> dict:
     except Exception as e:
         return {
             "label": "판단 실패",
-            "confidence": 0.0,
+            "confidence": "0%",
             "reason": f"AI 모델 호출 중 오류 발생: {e}"
         }
 
@@ -266,30 +240,3 @@ def generate_guide(user_input: str) -> dict:
      
     except Exception as e:
         return {"guidance": f"⚠️ Watsonx 호출 중 오류가 발생했습니다: {e}"}
-
-# 9. 스미싱인 경우 보호자에게 알림 보내는 함수
-def send_alert_email(user_name, to_email, message_text):
-    # Gmail SMTP 서버 정보
-    smtp_server = "smtp.gmail.com"
-    smtp_port = 587
-
-    # 보내는 사람 이메일 정보
-    from_email = "zenshim70@gmail.com"
-    from_password = "alhd wljg kfmo ekmt"  # 앱 비밀번호 사용
-
-    # 이메일 메시지 작성
-    msg = EmailMessage()
-    msg["Subject"] = "⚠️ 스미싱 의심 문자 감지 알림"
-    msg["From"] = from_email
-    msg["To"] = to_email
-    msg.set_content(f"스미싱으로 의심되는 문자가 {user_name}님께 도착했습니다:\n\n{message_text}")
-
-    try:
-        # SMTP 서버에 연결
-        with smtplib.SMTP(smtp_server, smtp_port) as server:
-            server.starttls()  # TLS로 보안 연결
-            server.login(from_email, from_password)
-            server.send_message(msg)
-        print("📧 보호자에게 이메일 전송 완료")
-    except Exception as e:
-        print(f"이메일 전송 실패: {e}")

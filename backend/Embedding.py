@@ -48,7 +48,7 @@ docs = text_splitter.create_documents(texts, metadatas=metadatas)
 # MODEL_ID = 'ibm/slate-125m-english-rtrvr'
 MODEL_ID = 'ibm/granite-embedding-278m-multilingual' # English -> Multilingual
 embed_params = {
-    EmbedTextParamsMetaNames.TRUNCATE_INPUT_TOKENS: 3, # 입력 텍스트가 모델 최대 토큰 수를 초과할 경우 가장 뒤쪽을 자른다는 의미
+    EmbedTextParamsMetaNames.TRUNCATE_INPUT_TOKENS: 512, # 앞에서부터 몇 토큰까지 읽을지. 이 모델의 최댓값이 512
     EmbedTextParamsMetaNames.RETURN_OPTIONS: {"input_text": True},
 }
 
@@ -69,7 +69,7 @@ vectorstore = Chroma(
     embedding_function=watsonx_embedding,
     persist_directory=persist_directory
 )
-vectorstore.add_documents(docs)
-# vectorstore.persist()
-
-print("✅ 임베딩 및 Vector DB 저장 완료!")
+# 앱을 켤 때마다 이 파일이 실행되므로, 비어 있을 때만 저장해야 같은 문자가 쌓이지 않는다
+if not vectorstore.get(limit=1)["ids"]:
+    vectorstore.add_documents(docs)
+    print("✅ 임베딩 및 Vector DB 저장 완료!")
