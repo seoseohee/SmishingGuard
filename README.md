@@ -13,7 +13,7 @@ Smishing Guard tells you whether a text message is a scam, how risky it is and w
 ![Chroma](https://img.shields.io/badge/Chroma-vector_search-FFD23E)
 ![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?logo=langchain&logoColor=white)
 
-<img src="assets/demo.gif" width="760" alt="A text with a known scam link is caught, the app shows what to do after tapping it, and a real delivery text gets through">
+<img src="assets/demo.gif" width="760" alt="A text with a known scam link is caught with a red X bee, the app shows what to do after tapping it, and a real delivery text gets a green O bee">
 
 <sub>The app itself. The scam link is masked, and the AI's answer in the last scene is a written sample.</sub>
 
@@ -38,6 +38,8 @@ These texts are hard to tell from real ones, so Smishing Guard checks them in th
 1. **Known scams.** The link is looked up in a list of 35,000+ scam links, and the text among 712 known scams. Small differences such as `http://`, `www.` or `[.]` don't matter. A match is reported at once.
 2. **Similar messages.** Otherwise the text is turned into a vector with IBM's multilingual Granite model, and Chroma returns the three closest of 748 labelled messages.
 3. **AI verdict.** A watsonx.ai prompt reads the text together with those three and answers with a verdict, a risk in percent and the reason.
+
+The bee shows the result: a red ❌ for a scam, a green ⭕ for a normal text. If the check fails or the answer is unclear, the app says so instead of guessing.
 
 After the result, the app asks **whether you tapped the link**. If you did, it lists what to do right away: airplane mode, removing banking apps and certificates, a virus scan, new passwords, and who to call.
 
@@ -87,7 +89,8 @@ The two deployment addresses in `backend/backend.py` belong to our project. Depl
 ```text
 ├── frontend/
 │   ├── app.py                         # the app
-│   └── IMG_*.PNG                      # bee artwork
+│   ├── bee/                           # bees shown in the app
+│   └── IMG_*.PNG                      # original bee artwork
 ├── backend/
 │   ├── backend.py                     # the three checks
 │   ├── Embedding.py                   # builds the message library
